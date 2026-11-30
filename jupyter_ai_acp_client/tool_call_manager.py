@@ -11,6 +11,7 @@ from .tool_call_renderer import (
     ToolCallState,
     build_grouped_tool_calls_metadata,
     ensure_serializable,
+    extract_content_text,
     extract_diffs,
     update_tool_call_from_progress,
     update_tool_call_from_start,
@@ -229,6 +230,7 @@ class ToolCallManager:
             locations=locations_paths,
             diffs=diffs,
             raw_input=raw_input,
+            content_text=extract_content_text(update.content),
         )
 
         self._assign_tool_call(session_id, update.tool_call_id, persona)
@@ -269,6 +271,7 @@ class ToolCallManager:
             raw_output=raw_output,
             locations=locations_paths,
             diffs=diffs,
+            content_text=extract_content_text(update.content),
         )
 
         self._assign_tool_call(session_id, update.tool_call_id, persona)

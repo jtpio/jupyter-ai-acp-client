@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock
 
+from acp.schema import ContentToolCallContent, TextContentBlock
+
 from jupyter_ai_acp_client.tool_call_manager import ToolCallManager
 from jupyter_ai_acp_client.tool_call_renderer import (
     CHAT_COMPONENTS_MIME_TYPE,
@@ -680,6 +682,24 @@ class TestCancelPendingToolCalls:
 
 
 class TestFullFlow:
+    def test_progress_content_text_is_flushed_as_output(self):
+        """
+        Tool output sent as content, with no raw output, reaches the UI.
+        """
+        mgr = ToolCallManager()
+        persona = make_persona(["msg-1"])
+        mgr.handle_start(SESSION_ID, make_tool_call_start(), persona)
+        progress = make_tool_call_progress()
+        progress.content = [
+            ContentToolCallContent(
+                type="content", content=TextContentBlock(type="text", text="a.txt")
+            )
+        ]
+
+        mgr.handle_progress(SESSION_ID, progress, persona)
+
+        assert flushed_tool_calls(persona)[0]["rawOutput"] == "a.txt"
+
     def test_start_then_progress(self):
         """ToolCallStart → ToolCallProgress → tool call state reflects final status."""
         mgr = ToolCallManager()
