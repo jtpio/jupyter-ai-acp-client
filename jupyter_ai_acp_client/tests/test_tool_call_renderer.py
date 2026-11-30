@@ -1,4 +1,9 @@
-from acp.schema import FileEditToolCallContent
+from acp.schema import (
+    ContentToolCallContent,
+    FileEditToolCallContent,
+    ImageContentBlock,
+    TextContentBlock,
+)
 
 from jupyter_ai_acp_client.tool_call_renderer import (
     CHAT_COMPONENTS_MIME_TYPE,
@@ -9,6 +14,7 @@ from jupyter_ai_acp_client.tool_call_renderer import (
     _generate_title,
     _parse_unified_diff,
     build_grouped_tool_calls_metadata,
+    extract_content_text,
     extract_diffs,
     extract_diffs_from_raw_input,
     update_tool_call_from_start,
@@ -88,6 +94,69 @@ class TestGroupedToolCallsMetadata:
     def test_chat_component_constants_match_renderer_contract(self):
         assert CHAT_COMPONENTS_MIME_TYPE == "application/vnd.jupyter.chat.components"
         assert GROUPED_TOOL_CALLS_COMPONENT == "grouped-tool-calls"
+
+
+def _text_content(text: str) -> ContentToolCallContent:
+    return ContentToolCallContent(
+        type="content", content=TextContentBlock(type="text", text=text)
+    )
+
+
+class TestToolCallContentText:
+    """
+    Agents can report the tool output as content, with no raw output.
+    """
+
+    def test_extracts_and_joins_text_blocks(self):
+        content = [
+            _text_content("a.txt"),
+            FileEditToolCallContent(type="diff", path="/tmp/f.py", new_text="new"),
+            _text_content("b.txt"),
+        ]
+
+        assert extract_content_text(content) == "a.txt\nb.txt"
+
+    def test_no_text_returns_none(self):
+        image = ContentToolCallContent(
+            type="content",
+            content=ImageContentBlock(type="image", data="AAAA", mime_type="image/png"),
+        )
+
+        assert extract_content_text(None) is None
+        assert extract_content_text([]) is None
+        assert extract_content_text([image]) is None
+
+    def test_content_text_is_the_output_when_there_is_no_raw_output(self):
+        tool_calls: dict[str, ToolCallState] = {}
+        update_tool_call_from_start(tool_calls, "tc-1", "List files", kind="execute")
+        update_tool_call_from_progress(
+            tool_calls, "tc-1", status="completed", content_text="a.txt"
+        )
+
+        metadata = build_grouped_tool_calls_metadata(_serialize(tool_calls))
+
+        assert metadata["toolCalls"][0]["rawOutput"] == "a.txt"
+
+    def test_raw_output_has_priority_over_content_text(self):
+        tool_calls: dict[str, ToolCallState] = {}
+        update_tool_call_from_progress(
+            tool_calls,
+            "tc-1",
+            status="completed",
+            raw_output={"exit_code": 0},
+            content_text="a.txt",
+        )
+
+        metadata = build_grouped_tool_calls_metadata(_serialize(tool_calls))
+
+        assert metadata["toolCalls"][0]["rawOutput"] == {"exit_code": 0}
+
+    def test_later_update_without_content_keeps_the_text(self):
+        tool_calls: dict[str, ToolCallState] = {}
+        update_tool_call_from_progress(tool_calls, "tc-1", content_text="a.txt")
+        update_tool_call_from_progress(tool_calls, "tc-1", status="completed")
+
+        assert tool_calls["tc-1"].content_text == "a.txt"
 
 
 class TestUpdateToolCallFromStart:

@@ -15,6 +15,7 @@ from acp.schema import (
     FileEditToolCallContent,
     PermissionOption,
     TerminalToolCallContent,
+    TextContentBlock,
 )
 from pydantic import BaseModel
 
@@ -50,6 +51,7 @@ class ToolCallState(BaseModel):
     selected_option_id: Optional[str] = None
     session_id: Optional[str] = None
     diffs: Optional[list[ToolCallDiff]] = None
+    content_text: Optional[str] = None
 
 
 CHAT_COMPONENTS_MIME_TYPE = "application/vnd.jupyter.chat.components"
@@ -119,6 +121,11 @@ def build_grouped_tool_calls_metadata(
         diffs = tool_call.get("diffs")
         if diffs is not None:
             entry["diffs"] = [_serialize_tool_call_diff(diff) for diff in diffs]
+
+        # Many agents report the tool output as content and send no raw output.
+        content_text = tool_call.get("content_text")
+        if "rawOutput" not in entry and content_text is not None:
+            entry["rawOutput"] = content_text
 
         entries.append(entry)
 
@@ -218,6 +225,25 @@ def extract_diffs(
     return diffs or None
 
 
+def extract_content_text(
+    content: Optional[
+        list[ContentToolCallContent | FileEditToolCallContent | TerminalToolCallContent]
+    ],
+) -> Optional[str]:
+    """
+    Join the text blocks of an ACP tool call content list.
+    """
+    if not content:
+        return None
+    texts = [
+        item.content.text
+        for item in content
+        if isinstance(item, ContentToolCallContent)
+        and isinstance(item.content, TextContentBlock)
+    ]
+    return "\n".join(texts) if texts else None
+
+
 def _generate_title(kind: Optional[str], locations: Optional[list[str]] = None) -> str:
     """Generate a human-readable title from tool call metadata."""
     kind_verbs = {
@@ -258,6 +284,7 @@ def update_tool_call_from_start(
     locations: Optional[list[str]] = None,
     diffs: Optional[list[ToolCallDiff]] = None,
     raw_input: Optional[Any] = None,
+    content_text: Optional[str] = None,
 ) -> None:
     """
     Apply a ToolCallStart event to the tool calls dict.
@@ -285,6 +312,8 @@ def update_tool_call_from_start(
             tc.diffs = diffs
         if raw_input is not None:
             tc.raw_input = raw_input
+        if content_text is not None:
+            tc.content_text = content_text
         return
 
     tool_calls[tool_call_id] = ToolCallState(
@@ -295,6 +324,7 @@ def update_tool_call_from_start(
         raw_input=raw_input,
         locations=locations,
         diffs=diffs,
+        content_text=content_text,
     )
 
 
@@ -308,6 +338,7 @@ def update_tool_call_from_progress(
     raw_output: Optional[Any] = None,
     locations: Optional[list[str]] = None,
     diffs: Optional[list[ToolCallDiff]] = None,
+    content_text: Optional[str] = None,
 ) -> None:
     """
     Apply a ToolCallProgress event to the tool calls dict.
@@ -331,6 +362,7 @@ def update_tool_call_from_progress(
             raw_output=raw_output,
             locations=locations,
             diffs=diffs,
+            content_text=content_text,
         )
         return
 
@@ -350,3 +382,5 @@ def update_tool_call_from_progress(
         tc.locations = locations
     if diffs is not None:
         tc.diffs = diffs
+    if content_text is not None:
+        tc.content_text = content_text
