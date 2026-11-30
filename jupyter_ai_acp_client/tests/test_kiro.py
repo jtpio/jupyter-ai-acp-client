@@ -107,6 +107,8 @@ def _kiro_client(send_request_return=None):
     client = object.__new__(KiroAcpClient)
     client._personas_by_session = {}
     client._loading_sessions = {}
+    client._pending_new_sessions = 0
+    client._early_updates = {}
     client._metering_totals = {}
     client._metering_units = {}
 

@@ -112,6 +112,9 @@ class JaiAcpClient(Client):
         self._tool_call_manager = ToolCallManager()
         self._permission_manager = PermissionManager(event_loop)
         self._loading_sessions: dict[str, asyncio.Task[LoadSessionResponse]] = {}
+        # Session updates that arrive before the response to `session/new`
+        self._pending_new_sessions = 0
+        self._early_updates: dict[str, list[Any]] = {}
         super().__init__(*args, **kwargs)
         self._cancel_requested: dict[str, bool] = {}
 
@@ -171,11 +174,28 @@ class JaiAcpClient(Client):
         `BasePersona` instance. Sends a `session/new` JSON-RPC message to the
         ACP agent.
         """
+        self._pending_new_sessions += 1
+        try:
+            session = await self._new_session_rpc(persona)
+            self._personas_by_session[session.session_id] = persona
+            early_updates = self._early_updates.pop(session.session_id, [])
+        finally:
+            self._pending_new_sessions -= 1
+            if not self._pending_new_sessions:
+                self._early_updates.clear()
+
+        for update in early_updates:
+            await self.session_update(session_id=session.session_id, update=update)
+        return session
+
+    async def _new_session_rpc(self, persona: BasePersona) -> NewSessionResponse:
+        """
+        Performs the actual `session/new` RPC call. Never call this method
+        directly, call `create_session()` instead.
+        """
         conn = await self.get_connection()
         mcp_servers = await self._get_mcp_servers(persona)
-        session = await conn.new_session(cwd=persona.get_chat_dir(), mcp_servers=mcp_servers)
-        self._personas_by_session[session.session_id] = persona
-        return session
+        return await conn.new_session(cwd=persona.get_chat_dir(), mcp_servers=mcp_servers)
 
     async def set_session_mode(self, mode_id: str, session_id: str) -> None:
         """
@@ -407,6 +427,13 @@ class JaiAcpClient(Client):
         are handled directly here — tool calls, text chunks, and slash commands.
         """
         persona = self._personas_by_session.get(session_id)
+
+        # An agent can send updates for a new session before its response to
+        # `session/new`. They wait until the session has a persona.
+        if persona is None and self._pending_new_sessions:
+            self._early_updates.setdefault(session_id, []).append(update)
+            return
+
         if persona:
             persona.log.info(f"session_update: {type(update).__name__} for session {session_id}")
 

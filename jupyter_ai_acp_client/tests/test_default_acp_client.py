@@ -48,6 +48,8 @@ def _make_client_and_persona():
     client = object.__new__(JaiAcpClient)
     client._prompt_locks_by_session = {}
     client._cancel_requested = {}
+    client._pending_new_sessions = 0
+    client._early_updates = {}
     client._permission_manager = MagicMock()
 
     # Mock connection
@@ -489,6 +491,64 @@ class TestSessionUpdatesDuringLoad:
         pending_load.cancel()
 
         client._tool_call_manager.get_or_create_text_message.assert_not_called()
+
+
+def _commands_update() -> AvailableCommandsUpdate:
+    return AvailableCommandsUpdate(
+        session_update="available_commands_update",
+        available_commands=[AvailableCommand(name="compact", description="Compact")],
+    )
+
+
+class TestSessionUpdatesBeforeNewSessionResponse:
+    """
+    An agent can send updates for a new session before its response to
+    `session/new`. The client does not know the persona of the session yet.
+    """
+
+    def _client(self):
+        client, _, _ = _make_client_and_persona()
+        client._personas_by_session = {}
+        client._loading_sessions = {}
+        return client
+
+    async def test_early_update_is_applied_after_the_session_is_registered(self):
+        client = self._client()
+        persona = _real_usage_persona()
+
+        async def _rpc(*args, **kwargs):
+            await client.session_update(session_id="new-1", update=_commands_update())
+            return MagicMock(session_id="new-1")
+
+        client._new_session_rpc = _rpc
+
+        await client.create_session(persona)
+
+        assert client._personas_by_session["new-1"] is persona
+        assert [c.name for c in persona.get_slash_commands()] == ["/compact"]
+        assert client._early_updates == {}
+
+    async def test_update_for_an_unknown_session_is_not_kept(self):
+        client = self._client()
+
+        await client.session_update(session_id="unknown", update=_commands_update())
+
+        assert client._early_updates == {}
+
+    async def test_failed_request_discards_the_early_updates(self):
+        client = self._client()
+
+        async def _rpc(*args, **kwargs):
+            await client.session_update(session_id="new-1", update=_commands_update())
+            raise RequestError(-32603, "Internal error")
+
+        client._new_session_rpc = _rpc
+
+        with pytest.raises(RequestError):
+            await client.create_session(MagicMock())
+
+        assert client._early_updates == {}
+        assert client._pending_new_sessions == 0
 
 
 class TestWriteTextFileNotebookGuard:

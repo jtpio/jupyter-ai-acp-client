@@ -238,9 +238,11 @@ class KiroAcpClient(JaiAcpClient):
         self._metering_totals.pop(session_id, None)
         self._metering_units.pop(session_id, None)
 
-    async def create_session(self, persona) -> NewSessionResponse:
+    async def _new_session_rpc(self, persona) -> NewSessionResponse:
         """
-        Create a session and capture Kiro's legacy ``models`` payload.
+        Perform the raw ``session/new`` RPC and capture Kiro's legacy
+        ``models`` payload. Overrides the raw call site, not the public
+        ``create_session`` (which registers the session).
 
         Sends ``session/new`` as a raw request (rather than the typed
         ``conn.new_session``) because the typed `NewSessionResponse` drops the
@@ -258,9 +260,7 @@ class KiroAcpClient(JaiAcpClient):
             ),
         )
         self._push_models(persona, self._parse_models(raw))
-        response = validate_model(raw, NewSessionResponse)
-        self._personas_by_session[response.session_id] = persona
-        return response
+        return validate_model(raw, NewSessionResponse)
 
     async def _load_session_rpc(self, persona, session_id: str) -> LoadSessionResponse:
         """
