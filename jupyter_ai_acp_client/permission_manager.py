@@ -53,12 +53,15 @@ class PermissionManager:
         Resolve a pending permission request with the user's selected option_id.
 
         Returns True if the request was found and resolved, False if the
-        key is unknown or the Future is already done.
+        key is unknown or the Future is already done. Raises ValueError if
+        the agent did not offer `option_id` for this request.
         """
         key = (session_id, tool_call_id)
         req = self._pending.get(key)
         if req is None or req.future.done():
             return False
+        if req.options and option_id not in {o.option_id for o in req.options}:
+            raise ValueError(f"Unknown permission option: {option_id}")
         req.future.set_result(option_id)
         return True
 

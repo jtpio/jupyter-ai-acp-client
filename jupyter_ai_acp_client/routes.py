@@ -63,7 +63,10 @@ class PermissionHandler(APIHandler):
         if not client:
             raise tornado.web.HTTPError(404, "No pending permission request found for this session")
 
-        resolved = client.resolve_permission(session_id, tool_call_id, option_id)
+        try:
+            resolved = client.resolve_permission(session_id, tool_call_id, option_id)
+        except ValueError as e:
+            raise tornado.web.HTTPError(400, str(e))
         if not resolved:
             raise tornado.web.HTTPError(404, "No pending permission request found")
 
