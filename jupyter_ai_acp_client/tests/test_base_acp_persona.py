@@ -168,6 +168,27 @@ class TestProcessMessageAttachments:
             root_dir="/home/user/notebooks",
         )
 
+    async def test_slash_command_is_sent_without_notebook_guidance(self):
+        """
+        A slash command as the first message stays at the start of the
+        prompt, and the guidance goes with the next regular message.
+        """
+        client = _make_client()
+        persona = _make_persona()
+        persona.get_client.return_value = client
+        persona._notebook_guidance_sent = False
+
+        await BaseAcpPersona.process_message(persona, _make_message("/compact"))
+
+        assert client.prompt_and_reply.call_args.kwargs["prompt"] == "/compact"
+        assert persona._notebook_guidance_sent is False
+
+        await BaseAcpPersona.process_message(persona, _make_message("add a cell"))
+
+        sent_prompt = client.prompt_and_reply.call_args.kwargs["prompt"]
+        assert sent_prompt.startswith(BaseAcpPersona.NOTEBOOK_EDITING_GUIDANCE)
+        assert persona._notebook_guidance_sent is True
+
     async def test_single_attachment(self):
         """A single known attachment ID resolves to a dict."""
         client = _make_client()
@@ -354,6 +375,22 @@ class TestLoadSessionRecovery:
         assert prompt.startswith("The previous ACP session")
         assert "hello world" in prompt
         assert "follow up" in prompt
+
+    async def test_slash_command_is_sent_without_recovery_history(self):
+        """
+        A slash command after recovery is sent as-is, and the history stays
+        pending for the next regular message.
+        """
+        client = _make_client()
+        persona = _make_persona()
+        persona._pending_session_recovery_context = True
+        persona._notebook_guidance_sent = True
+        persona.get_client.return_value = client
+
+        await BaseAcpPersona.process_message(persona, _make_message("/help"))
+
+        assert client.prompt_and_reply.call_args.kwargs["prompt"] == "/help"
+        assert persona._pending_session_recovery_context is True
 
     def test_build_history_context_caps_at_max_messages(self):
         """History is capped at _MAX_HISTORY_MESSAGES."""
