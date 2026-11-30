@@ -3,11 +3,15 @@ Tests for the pending permission requests of the ACP client.
 """
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from acp.schema import PermissionOption
 
 from jupyter_ai_acp_client.permission_manager import PermissionManager
+
+from .test_default_acp_client import SESSION_ID as CLIENT_SESSION_ID
+from .test_default_acp_client import _make_client_and_persona
 
 SESSION_ID = "sess-1"
 TOOL_CALL_ID = "tc-1"
@@ -53,3 +57,17 @@ class TestCancelAllPending:
         assert manager.cancel_all_pending(SESSION_ID) == 1
         assert await future is None
         assert not other.done()
+
+
+class TestEndSession:
+    async def test_end_session_releases_the_session_state(self):
+        client, _, _ = _make_client_and_persona()
+        client._terminal_manager = AsyncMock()
+        client._loading_sessions = {}
+        client._cancel_requested[CLIENT_SESSION_ID] = True
+
+        await client.end_session(CLIENT_SESSION_ID)
+
+        client._permission_manager.cancel_all_pending.assert_called_once_with(CLIENT_SESSION_ID)
+        assert CLIENT_SESSION_ID not in client._personas_by_session
+        assert CLIENT_SESSION_ID not in client._cancel_requested
