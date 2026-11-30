@@ -217,6 +217,9 @@ class JaiAcpClient(Client):
         if session_id in self._loading_sessions:
             return await self._loading_sessions[session_id]
 
+        # Registered before the request so that the state updates the agent
+        # sends during the load reach the persona.
+        self._personas_by_session[session_id] = persona
         self._loading_sessions[session_id] = self.event_loop.create_task(
             self._load_session_rpc(persona, session_id)
         )
@@ -224,6 +227,7 @@ class JaiAcpClient(Client):
             return await self._loading_sessions[session_id]
         except Exception:
             self._loading_sessions.pop(session_id, None)
+            self._personas_by_session.pop(session_id, None)
             raise
 
     async def _load_session_rpc(self, persona: BasePersona, session_id: str) -> LoadSessionResponse:
@@ -402,11 +406,6 @@ class JaiAcpClient(Client):
         Handles `session/update` requests from the ACP agent. All event types
         are handled directly here — tool calls, text chunks, and slash commands.
         """
-        # ignore `session/update` messages received while a session is being
-        # loaded, since chat history is persisted on disk in Jupyter AI.
-        if self._is_session_loading(session_id):
-            return
-
         persona = self._personas_by_session.get(session_id)
         if persona:
             persona.log.info(f"session_update: {type(update).__name__} for session {session_id}")
@@ -448,6 +447,12 @@ class JaiAcpClient(Client):
             if persona is not None:
                 persona.update_acp_context_usage(update)
                 self._sync_awareness_usage(persona)
+            return
+
+        # The chat file already stores the conversation, so the history that
+        # the agent replays during `session/load` is not written again. The
+        # state updates above still apply.
+        if self._is_session_loading(session_id):
             return
 
         # Skip message/tool events when cancellation has been requested

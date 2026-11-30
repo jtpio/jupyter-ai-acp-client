@@ -398,6 +398,7 @@ class TestLoadSessionCleanup:
         client = object.__new__(JaiAcpClient)
         client.event_loop = asyncio.get_running_loop()
         client._loading_sessions = {}
+        client._personas_by_session = {}
 
         persona = MagicMock()
         error = RequestError(-32002, "Resource not found")
@@ -411,6 +412,83 @@ class TestLoadSessionCleanup:
             await client.load_session(persona, "stale-session-id")
 
         assert "stale-session-id" not in client._loading_sessions
+        assert "stale-session-id" not in client._personas_by_session
+
+
+def _loading_client_and_persona():
+    """
+    A client whose session is in the middle of a `session/load` request.
+    """
+    client, _, _ = _make_client_and_persona()
+    persona = _real_usage_persona()
+    client._personas_by_session = {SESSION_ID: persona}
+    pending_load = asyncio.get_running_loop().create_future()
+    client._loading_sessions = {SESSION_ID: pending_load}
+    return client, persona, pending_load
+
+
+class TestSessionUpdatesDuringLoad:
+    """
+    During `session/load` the agent replays the conversation and can send
+    state updates. The replay is skipped, the state updates are kept.
+    """
+
+    async def test_persona_is_registered_while_the_load_is_in_flight(self):
+        client = object.__new__(JaiAcpClient)
+        client.event_loop = asyncio.get_running_loop()
+        client._loading_sessions = {}
+        client._personas_by_session = {}
+        persona = MagicMock()
+        registered_during_load = []
+
+        async def _rpc(*args, **kwargs):
+            registered_during_load.append(client._personas_by_session.get(SESSION_ID))
+            return MagicMock()
+
+        client._load_session_rpc = _rpc
+
+        await client.load_session(persona, SESSION_ID)
+
+        assert registered_during_load == [persona]
+
+    async def test_available_commands_are_kept(self):
+        client, persona, pending_load = _loading_client_and_persona()
+
+        await client.session_update(
+            session_id=SESSION_ID,
+            update=AvailableCommandsUpdate(
+                session_update="available_commands_update",
+                available_commands=[AvailableCommand(name="compact", description="Compact")],
+            ),
+        )
+        pending_load.cancel()
+
+        assert [c.name for c in persona.get_slash_commands()] == ["/compact"]
+
+    async def test_context_usage_is_kept(self):
+        client, persona, pending_load = _loading_client_and_persona()
+
+        await client.session_update(
+            session_id=SESSION_ID,
+            update=UsageUpdate(session_update="usage_update", used=1200, size=200000),
+        )
+        pending_load.cancel()
+
+        assert persona.acp_context_usage.used == 1200
+
+    async def test_replayed_messages_are_skipped(self):
+        client, persona, pending_load = _loading_client_and_persona()
+
+        await client.session_update(
+            session_id=SESSION_ID,
+            update=AgentMessageChunk(
+                session_update="agent_message_chunk",
+                content=TextContentBlock(type="text", text="old reply"),
+            ),
+        )
+        pending_load.cancel()
+
+        client._tool_call_manager.get_or_create_text_message.assert_not_called()
 
 
 class TestWriteTextFileNotebookGuard:
