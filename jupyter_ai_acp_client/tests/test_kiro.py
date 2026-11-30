@@ -22,7 +22,6 @@ import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from acp.exceptions import RequestError
 from acp.schema import LoadSessionResponse, NewSessionResponse
 from jupyter_ai_persona_manager.persona_events import PersonaSessionState
 
@@ -400,13 +399,13 @@ class TestKiroClientCommands:
         persona.report_slash_commands.assert_not_called()
 
     async def test_unknown_ext_notification_delegates_to_super(self):
-        client, _ = _kiro_client()
+        client, persona = _kiro_client()
 
-        with pytest.raises(RequestError) as exc_info:
-            await client.ext_notification("other.vendor/thing", {"sessionId": SESSION_ID})
+        # Falls through to the generic handler, which ignores it.
+        await client.ext_notification("other.vendor/thing", {"sessionId": SESSION_ID})
 
-        # Falls through to the generic handler -> JSON-RPC method-not-found.
-        assert exc_info.value.code == -32601
+        persona.report_usage.assert_not_called()
+        persona.report_slash_commands.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
