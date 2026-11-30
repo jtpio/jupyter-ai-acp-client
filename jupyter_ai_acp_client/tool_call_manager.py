@@ -1,10 +1,11 @@
 from dataclasses import dataclass, field
 from typing import Optional
 
-from acp.schema import ToolCallProgress, ToolCallStart
+from acp.schema import AgentPlanUpdate, ToolCallProgress, ToolCallStart
 from jupyter_ai_persona_manager import BasePersona
 from jupyterlab_chat.models import MimeModel, NewMessage
 
+from .plan_renderer import render_plan
 from .tool_call_renderer import (
     CHAT_COMPONENTS_MIME_TYPE,
     GROUPED_TOOL_CALLS_COMPONENT,
@@ -30,6 +31,8 @@ class SessionState:
     message_tool_call_ids: dict[str, list[str]] = field(default_factory=dict)
     # All message IDs created this turn (for find_mentions at end)
     all_message_ids: list[str] = field(default_factory=list)
+    # The message that shows the agent plan of this turn
+    plan_message_id: Optional[str] = None
 
 
 class ToolCallManager:
@@ -198,6 +201,38 @@ class ToolCallManager:
             if tc.status not in ("completed", "failed"):
                 tc.status = "failed"
                 self.flush_tool_call(session_id, tc_id, persona)
+
+    def handle_plan(
+        self, session_id: str, update: AgentPlanUpdate, persona: BasePersona
+    ) -> None:
+        """
+        Handle an AgentPlanUpdate event.
+
+        The plan of a turn is one checklist message. Each update carries the
+        complete plan, so it replaces the body of that message.
+        """
+        session = self._ensure_session(session_id)
+        body = render_plan(update.entries)
+
+        if session.plan_message_id is None:
+            if not update.entries:
+                return
+            session.plan_message_id = persona.chat.add_message(
+                NewMessage(body=body, sender=persona.id),
+                trigger_actions=[],
+            )
+            # Text that follows starts a new message below the plan.
+            session.current_message_id = None
+            return
+
+        msg = persona.chat.get_message(session.plan_message_id)
+        if not msg:
+            persona.log.warning(
+                f"handle_plan: Yjs message {session.plan_message_id} not found"
+            )
+            return
+        msg.body = body
+        persona.chat.update_message(msg, trigger_actions=[])
 
     def handle_start(
         self, session_id: str, update: ToolCallStart, persona: BasePersona
