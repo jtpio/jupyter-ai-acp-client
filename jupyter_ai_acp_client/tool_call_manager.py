@@ -10,6 +10,7 @@ from .tool_call_renderer import (
     ToolCallState,
     build_grouped_tool_calls_metadata,
     ensure_serializable,
+    extract_content_text,
     extract_diffs,
     update_tool_call_from_progress,
     update_tool_call_from_start,
@@ -245,6 +246,10 @@ class ToolCallManager:
 
         kind_str = update.kind or None
         status_str = update.status or None
+        # Some agents, for example Goose, send the tool output as content only.
+        # Before the end, the content can describe the input instead.
+        if raw_output is None and status_str in ("completed", "failed"):
+            raw_output = extract_content_text(update.content)
         locations_paths = (
             [loc.path for loc in update.locations] if update.locations else None
         )

@@ -15,6 +15,7 @@ from acp.schema import (
     FileEditToolCallContent,
     PermissionOption,
     TerminalToolCallContent,
+    TextContentBlock,
 )
 from pydantic import BaseModel
 
@@ -216,6 +217,24 @@ def extract_diffs(
                 ToolCallDiff(path=path, new_text=item.new_text, old_text=item.old_text)
             )
     return diffs or None
+
+
+def extract_content_text(
+    content: list[
+        ContentToolCallContent | FileEditToolCallContent | TerminalToolCallContent
+    ]
+    | None,
+) -> str | None:
+    """
+    Join the text blocks of an ACP tool call content list.
+    """
+    texts = [
+        item.content.text
+        for item in content or []
+        if isinstance(item, ContentToolCallContent)
+        and isinstance(item.content, TextContentBlock)
+    ]
+    return "\n".join(texts) or None
 
 
 def _generate_title(kind: str | None, locations: list[str] | None = None) -> str:
