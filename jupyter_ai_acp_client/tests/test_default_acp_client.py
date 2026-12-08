@@ -393,24 +393,66 @@ class TestAwarenessPush:
 class TestLoadSessionCleanup:
     """Tests for _loading_sessions cleanup on failure."""
 
-    async def test_failed_load_session_removes_task_from_loading_sessions(self):
+    @pytest.mark.parametrize(
+        "error", [RequestError(-32002, "Resource not found"), asyncio.CancelledError()]
+    )
+    async def test_failed_load_session_removes_task_from_loading_sessions(self, error):
         """A failed load_session cleans up its task so retries can start fresh."""
         client = object.__new__(JaiAcpClient)
         client.event_loop = asyncio.get_running_loop()
         client._loading_sessions = {}
+        client._personas_by_session = {}
 
         persona = MagicMock()
-        error = RequestError(-32002, "Resource not found")
 
         async def _failing_rpc(*args, **kwargs):
             raise error
 
         client._load_session_rpc = _failing_rpc
 
-        with pytest.raises(RequestError):
+        with pytest.raises(type(error)):
             await client.load_session(persona, "stale-session-id")
 
         assert "stale-session-id" not in client._loading_sessions
+        assert "stale-session-id" not in client._personas_by_session
+
+
+class TestSessionUpdatesDuringLoad:
+    """
+    During `session/load` the agent replays the conversation and can also send
+    state updates such as its slash commands.
+    """
+
+    async def test_state_updates_are_kept_and_replayed_history_is_skipped(self):
+        client, _, _ = _make_client_and_persona()
+        client.event_loop = asyncio.get_running_loop()
+        client._loading_sessions = {}
+        client._personas_by_session = {}
+        persona = _real_usage_persona()
+
+        async def _rpc(*args, **kwargs):
+            await client.session_update(
+                SESSION_ID,
+                AvailableCommandsUpdate(
+                    sessionUpdate="available_commands_update",
+                    availableCommands=[AvailableCommand(name="compact", description="Compact")],
+                ),
+            )
+            await client.session_update(
+                SESSION_ID,
+                AgentMessageChunk(
+                    sessionUpdate="agent_message_chunk",
+                    content=TextContentBlock(type="text", text="old reply"),
+                ),
+            )
+            return MagicMock()
+
+        client._load_session_rpc = _rpc
+
+        await client.load_session(persona, SESSION_ID)
+
+        assert [c.name for c in persona.get_slash_commands()] == ["/compact"]
+        client._tool_call_manager.get_or_create_text_message.assert_not_called()
 
 
 class TestWriteTextFileNotebookGuard:
