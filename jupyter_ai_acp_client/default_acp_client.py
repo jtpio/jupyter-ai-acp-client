@@ -241,13 +241,17 @@ class JaiAcpClient(Client):
         if session_id in self._loading_sessions:
             return await self._loading_sessions[session_id]
 
+        # Registered before the request, so that the state updates the agent
+        # sends during the load reach the persona.
+        self._personas_by_session[session_id] = persona
         self._loading_sessions[session_id] = self.event_loop.create_task(
             self._load_session_rpc(persona, session_id)
         )
         try:
             return await self._loading_sessions[session_id]
-        except Exception:
+        except BaseException:
             self._loading_sessions.pop(session_id, None)
+            self._personas_by_session.pop(session_id, None)
             raise
 
     async def _load_session_rpc(
@@ -446,9 +450,18 @@ class JaiAcpClient(Client):
         Handles `session/update` requests from the ACP agent. All event types
         are handled directly here — tool calls, text chunks, and slash commands.
         """
-        # ignore `session/update` messages received while a session is being
-        # loaded, since chat history is persisted on disk in Jupyter AI.
-        if self._is_session_loading(session_id):
+        # ignore the history replayed while a session is being loaded, since
+        # chat history is persisted on disk in Jupyter AI. State updates (slash
+        # commands, mode, config options, usage) still apply.
+        if self._is_session_loading(session_id) and not isinstance(
+            update,
+            (
+                AvailableCommandsUpdate,
+                CurrentModeUpdate,
+                ConfigOptionUpdate,
+                UsageUpdate,
+            ),
+        ):
             return
 
         persona = self._personas_by_session.get(session_id)
