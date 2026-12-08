@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock
 
+from acp.schema import ContentToolCallContent, TextContentBlock
+
 from jupyter_ai_acp_client.tool_call_manager import ToolCallManager
 from jupyter_ai_acp_client.tool_call_renderer import (
     CHAT_COMPONENTS_MIME_TYPE,
@@ -67,6 +69,12 @@ def make_tool_call_progress(
     update.locations = locations
     update.content = None
     return update
+
+
+def make_text_content(text: str) -> ContentToolCallContent:
+    return ContentToolCallContent(
+        type="content", content=TextContentBlock(type="text", text=text)
+    )
 
 
 SESSION_ID = "session-abc"
@@ -407,6 +415,26 @@ class TestHandleProgress:
 
         tc = mgr._sessions[SESSION_ID].tool_calls["tc-1"]
         assert tc.raw_output == "custom-string"
+
+    def test_final_content_text_is_the_output_without_raw_output(self):
+        mgr = ToolCallManager()
+        persona = make_persona(["msg-1"])
+        update = make_tool_call_progress()
+        update.content = [make_text_content("a.txt"), make_text_content("b.txt")]
+
+        mgr.handle_progress(SESSION_ID, update, persona)
+
+        assert flushed_tool_calls(persona)[0]["rawOutput"] == "a.txt\nb.txt"
+
+    def test_content_text_before_the_end_is_not_the_output(self):
+        mgr = ToolCallManager()
+        persona = make_persona(["msg-1"])
+        update = make_tool_call_progress(status="in_progress")
+        update.content = [make_text_content("List the files")]
+
+        mgr.handle_progress(SESSION_ID, update, persona)
+
+        assert "rawOutput" not in flushed_tool_calls(persona)[0]
 
     def test_serializable_raw_output_is_preserved(self):
         mgr = ToolCallManager()
