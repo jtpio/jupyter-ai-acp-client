@@ -518,6 +518,10 @@ class JaiAcpClient(Client):
             self._tool_call_manager.handle_progress(session_id, update, persona)
             return
 
+        if isinstance(update, AgentPlanUpdate):
+            self._tool_call_manager.handle_plan(session_id, update, persona)
+            return
+
         if isinstance(update, AgentMessageChunk):
             self._handle_agent_message_chunk(session_id, update)
             return
